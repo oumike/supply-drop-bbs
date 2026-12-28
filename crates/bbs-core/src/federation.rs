@@ -91,10 +91,13 @@ pub struct ExportBatch {
     pub posts: Vec<WirePost>,
 }
 
-/// Configured peers and the rooms listed for each.
+/// Configured peers and the rooms listed for each. Room names match
+/// without regard to case, as they do everywhere else.
 #[derive(Debug, Clone, Default)]
 pub struct FederationRooms {
-    by_peer: HashMap<String, HashSet<String>>,
+    /// Peer name → lowercased room name → room name as configured.
+    by_peer: HashMap<String, HashMap<String, String>>,
+    /// Every listed room, lowercased.
     all: HashSet<String>,
 }
 
@@ -105,11 +108,14 @@ impl FederationRooms {
         I: IntoIterator<Item = (String, R)>,
         R: IntoIterator<Item = String>,
     {
-        let by_peer: HashMap<String, HashSet<String>> = peers
+        let by_peer: HashMap<String, HashMap<String, String>> = peers
             .into_iter()
-            .map(|(name, rooms)| (name, rooms.into_iter().collect()))
+            .map(|(name, rooms)| {
+                let rooms = rooms.into_iter().map(|r| (r.to_lowercase(), r)).collect();
+                (name, rooms)
+            })
             .collect();
-        let all = by_peer.values().flatten().cloned().collect();
+        let all = by_peer.values().flat_map(|r| r.keys().cloned()).collect();
         Self { by_peer, all }
     }
 
@@ -118,13 +124,26 @@ impl FederationRooms {
     }
 
     fn lists(&self, peer: &str, room: &str) -> bool {
-        self.by_peer.get(peer).is_some_and(|r| r.contains(room))
+        self.by_peer
+            .get(peer)
+            .is_some_and(|r| r.contains_key(&room.to_lowercase()))
     }
 }
 
 /// Whether a room may be shared at all: not Mail, and not staff-only.
 pub fn is_shareable(room: &Room) -> bool {
     room.id != MAIL_ROOM_ID && room.min_permission_level < PermissionLevel::Aide
+}
+
+/// What a room name listed in the config refers to here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomCheck {
+    /// A room that can be shared.
+    Shareable,
+    /// No room of that name exists.
+    Missing,
+    /// Mail, or a staff-only room.
+    NotShareable,
 }
 
 /// Why an exchange with a peer was refused.
@@ -208,7 +227,16 @@ impl BbsHost {
         };
         Ok(RoomStore::get_by_id(&self.db, room_id)
             .await?
-            .is_some_and(|r| is_shareable(&r) && listed.contains(&r.name)))
+            .is_some_and(|r| is_shareable(&r) && listed.contains(&r.name.to_lowercase())))
+    }
+
+    /// What the room called `name` is, for checking the config at startup.
+    pub async fn federation_check_room(&self, name: &str) -> Result<RoomCheck, StoreError> {
+        Ok(match RoomStore::get_by_name(&self.db, name).await? {
+            None => RoomCheck::Missing,
+            Some(r) if is_shareable(&r) => RoomCheck::Shareable,
+            Some(_) => RoomCheck::NotShareable,
+        })
     }
 
     /// This BBS's site ID and epoch.
@@ -362,7 +390,7 @@ impl BbsHost {
             .await?
             .into_iter()
             .filter(is_shareable)
-            .map(|r| (r.name.clone(), r))
+            .map(|r| (r.name.to_lowercase(), r))
             .collect();
         let now = Timestamp::now();
         let mut posts = Vec::with_capacity(batch.posts.len());
@@ -424,7 +452,7 @@ pub async fn federation_status(
         .await?
         .into_iter()
         .filter(is_shareable)
-        .map(|r| r.name)
+        .map(|r| r.name.to_lowercase())
         .collect();
     let mut names = rooms.peer_names();
     names.sort();
@@ -439,8 +467,8 @@ pub async fn federation_status(
             });
         let mut missing_rooms: Vec<String> = rooms.by_peer[&name]
             .iter()
-            .filter(|r| !shareable.contains(*r))
-            .cloned()
+            .filter(|(lower, _)| !shareable.contains(*lower))
+            .map(|(_, configured)| configured.clone())
             .collect();
         missing_rooms.sort();
         out.push(PeerStatus {
@@ -465,7 +493,7 @@ fn check_post(
         return Err(format!("room '{}' is not shared with this peer", p.room));
     }
     let room = local_rooms
-        .get(&p.room)
+        .get(&p.room.to_lowercase())
         .ok_or_else(|| format!("room '{}' does not exist here or is staff-only", p.room))?;
     let sender = Username::new(p.username.as_str())
         .map_err(|e| format!("invalid username '{}': {e}", p.username))?;
@@ -667,6 +695,17 @@ mod tests {
                 pair_of("alice@south", "hi from south")
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn rooms_match_without_regard_to_case() {
+        let north = site(&[("south", &["LOBBY"])]).await;
+        let south = site(&[("north", &["lobby"])]).await;
+        pull(&south, "north", &north, "south").await;
+        let alice = user(&north, "alice").await;
+        post(&north, alice, "Lobby", "hi").await;
+        pull(&south, "north", &north, "south").await;
+        assert_eq!(room(&south, "Lobby").await, [pair_of("alice@north", "hi")]);
     }
 
     #[tokio::test]

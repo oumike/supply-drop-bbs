@@ -1,0 +1,29 @@
+[package]
+name        = "bbs-federation"
+description = "BBS-to-BBS sync of public rooms over IP for Supply Drop BBS (default OFF)"
+version.workspace      = true
+edition.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+license-file = "../../LICENSE"
+publish      = false
+
+[dependencies]
+bbs-core.workspace       = true
+bbs-plugin-api.workspace = true
+axum.workspace           = true
+reqwest.workspace        = true
+serde.workspace          = true
+serde_json.workspace     = true
+subtle                   = "2.6"
+thiserror.workspace      = true
+tokio = { workspace = true, features = ["net", "macros", "time"] }
+tracing.workspace        = true
+
+[dev-dependencies]
+tempfile.workspace     = true
+tokio-stream.workspace = true
+
+[lints]
+workspace = true

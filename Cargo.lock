@@ -284,6 +284,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bbs-federation"
+version = "1.6.0"
+dependencies = [
+ "axum",
+ "bbs-core",
+ "bbs-plugin-api",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+]
+
+[[package]]
 name = "bbs-hello-transport"
 version = "1.6.0"
 dependencies = [
@@ -2854,6 +2872,7 @@ version = "1.6.0"
 dependencies = [
  "bbs-cli",
  "bbs-core",
+ "bbs-federation",
  "bbs-mesh",
  "bbs-meshtastic",
  "bbs-plugin-api",

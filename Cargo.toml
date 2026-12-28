@@ -20,12 +20,13 @@ path = "src/main.rs"
 # rationale. Operators wanting an unusual combination build from
 # source with `cargo build --release --features <list>`.
 [features]
-default               = ["transport-cli", "transport-mesh", "transport-meshtastic", "admin-web", "transport-process"]
+default               = ["transport-cli", "transport-mesh", "transport-meshtastic", "admin-web", "transport-process", "federation"]
 transport-cli         = ["dep:bbs-cli"]
 transport-mesh        = ["dep:bbs-mesh", "dep:meshcore-companion"]
 transport-meshtastic  = ["dep:bbs-meshtastic"]
 admin-web             = ["dep:bbs-web"]
 transport-process     = ["dep:bbs-process-transport"]
+federation            = ["dep:bbs-federation"]
 
 [dependencies]
 mimalloc.workspace        = true
@@ -37,6 +38,7 @@ bbs-mesh             = { workspace = true, optional = true }
 bbs-meshtastic       = { workspace = true, optional = true }
 bbs-web              = { workspace = true, optional = true }
 bbs-process-transport = { workspace = true, optional = true }
+bbs-federation       = { workspace = true, optional = true }
 meshcore-companion   = { workspace = true, optional = true }
 clap.workspace            = true
 dirs.workspace            = true
@@ -88,6 +90,7 @@ bbs-serial-path       = { path = "crates/bbs-serial-path",       version = "1.6.
 bbs-meshtastic        = { path = "crates/bbs-meshtastic",        version = "1.6.0" }
 bbs-web               = { path = "crates/bbs-web",              version = "1.6.0" }
 bbs-process-transport = { path = "crates/bbs-process-transport", version = "1.6.0" }
+bbs-federation        = { path = "crates/bbs-federation",        version = "1.6.0" }
 meshcore-companion    = { path = "crates/meshcore-companion",    version = "1.6.0" }
 
 # Third-party deps. We use loose version constraints (semver-major)
