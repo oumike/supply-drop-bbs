@@ -104,7 +104,8 @@ rooms       = ["Lobby", "Events"]
   does not exist yet gives a warning and is skipped.
 - Only posts made after a room is first shared (with any peer) are synced, so
   enabling this does not hand everyone a backlog of old unread posts. A peer
-  added later receives posts from that point on.
+  added later receives only posts made after its first successful sync, even
+  if the room was already shared with someone else (see the exchange below).
 - Posts that arrive for a room this site does not list, or does not have, are
   skipped and not fetched again if the room is added later.
 - A read-only room can be shared. Read-only limits local users, not the sync.
@@ -113,7 +114,7 @@ The web admin's message list shows `alice@north` for remote posts. New commands:
 
 | Command | Does |
 |---|---|
-| `federation status` | Lists each peer's last successful sync, last error and position |
+| `federation status` | Lists each peer's last successful sync, last error, position, skipped-post count, and any listed room that does not exist here |
 | `federation trust <peer>` | Accepts a peer's changed site ID |
 | `federation new-id` | Gives this BBS a new site ID and epoch |
 
@@ -139,9 +140,13 @@ The exchange works like this:
 
 - Both sides send their protocol version and `site_id`, so each can pin and
   check the other, whichever calls first. The bearer token identifies the peer.
-- If the caller's `epoch` is missing or is not the server's current one, the
-  server ignores `after` and starts from zero. The reply always carries the
-  current epoch.
+- On **first contact** (the caller has not pinned this peer yet) the caller
+  asks for the server's current head and stores it as its position, without
+  importing anything. This is what stops a newly added peer from receiving the
+  log's whole history.
+- Otherwise, if the caller's `epoch` is not the server's current one (a restored
+  backup), the server ignores `after` and starts from zero. The reply always
+  carries the current epoch.
 - The reply includes the last position it **scanned**, not just the last post it
   returned. The caller stores that, so posts in rooms it does not share cannot
   stall it.
@@ -177,8 +182,12 @@ Why it has this shape:
 - **Only rows with no `origin_site_id` are served**, which prevents echo loops.
 - **`epoch` handles restored backups.** A restore rewinds `seq`, and new posts
   would reuse positions the peer has already passed. Applying a restore creates
-  a new epoch (in the restored file, before it is swapped in); a peer that sees one starts again from zero, and `uid` removes
-  the duplicates.
+  a new epoch (in the restored file, before it is swapped in); a peer that sees
+  one starts again from zero, and `uid` removes the duplicates.
+- **A restore can bring back deleted remote posts.** Restoring a backup drops
+  the log rows for remote posts received after it was taken, so fetching them
+  again also brings back any of them that were deleted here since. This is
+  accepted: a restore already rewinds local deletions in the same way.
 
 `messages.sender` stays a plain username. Usernames cannot contain `@`, and
 storing `alice@north` there would make every page containing it fail to decode.
@@ -213,7 +222,9 @@ instead of relying on every check being remembered. These places change:
 - message counts per user in the user store
 - sender search in the web admin
 - the `MessagePosted` event, which needs an origin field so that listeners do
-  not credit a local user
+  not credit a local user. Every listener must be reviewed, not only the web
+  admin: the event is part of `bbs-plugin-api`, and its worked example
+  (`crates/bbs-plugin-api/tests/worked_example.rs`) shows plugins reacting to it
 
 SQL queries that compare `sender` are not covered by the type check, so the
 implementation must search for and review each of them.
@@ -261,7 +272,8 @@ for direct messages, which are always local in stage 1.
 | Peer unreachable | Back off up to 10 minutes; log on state change, not on every try |
 | Wrong secret | Same, with a distinct error in `federation status` |
 | Peer's site ID changed, or matches ours | Stop syncing with it and say how to fix it |
-| One bad post in a batch | Skip it, log it, carry on past it |
+| One bad post in a batch | Skip it, log it, carry on past it. It is not fetched again, so it counts towards a per-peer "skipped" total shown in `federation status` |
+| A listed room is missing on this side (for example, renamed) | Its posts are skipped as above, and `federation status` names the room so the sysop can see why it stopped |
 | Newer protocol version | Refuse with a clear error; no partial sync |
 
 ### Code layout
@@ -292,7 +304,10 @@ for direct messages, which are always local in stage 1.
 - Mail and staff rooms are never exported, including a room made staff-only
   after it was shared.
 - A wrong secret, and a peer claiming another origin, are rejected.
-- A new peer, a missing epoch, and a room only one side lists.
+- A new peer added after a room was already shared with another receives no
+  backlog.
+- A missing epoch, and a room only one side lists.
+- A post the receiver rejects is skipped once and counted.
 - With federation off, existing tests pass unchanged.
 
 ## Documentation to update
