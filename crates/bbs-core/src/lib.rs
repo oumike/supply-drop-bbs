@@ -34,6 +34,7 @@ pub mod config_lock;
 pub mod db;
 pub mod dir_perms;
 pub mod disk_space;
+pub mod federation;
 pub mod host;
 pub mod ids;
 pub mod mesh_name;

@@ -29,8 +29,9 @@ use bbs_plugin_api::advert::AdvertBus;
 use bbs_plugin_api::host::Host;
 use bbs_plugin_api::{
     AdminAccessPolicy, AdminAuditArchive, AdminBackupRecord, AdminMessageRecord, AdminRoomSummary,
-    AdminSessionInfo, AdminStats, AdminUserInfo, Command, DomainEvent, HostError, MessageRecipient,
-    PermissionCtx, PermissionLevel, Response, Secret, SessionId, Username,
+    AdminSessionInfo, AdminStats, AdminUserInfo, Author, Command, DomainEvent, HostError,
+    MessageRecipient, PermissionCtx, PermissionLevel, Response, Secret, SessionId, UserAddress,
+    Username,
 };
 use tokio::sync::{broadcast, RwLock};
 use tracing::{debug, info, warn};
@@ -45,6 +46,14 @@ use crate::user::UserStatus;
 
 const LOBBY_ROOM_ID: RoomId = RoomId::new(1);
 const MAIL_ROOM_ID: RoomId = RoomId::new(2);
+
+/// Reply to mail addressed to a user of another site.
+const REMOTE_MAIL_REFUSED: &str = "Mail to other sites isn't supported yet.";
+
+/// Whether `s` names a user of another site (`alice@north`).
+fn is_remote_address(s: &str) -> bool {
+    s.parse::<UserAddress>().is_ok_and(|a| a.site.is_some())
+}
 
 /// Messages shown per page for mesh radio (keep short for LoRa).
 const MESH_PAGE: u32 = 5;
@@ -375,8 +384,8 @@ struct LocationState {
 
 /// Concrete [`Host`] implementation backed by the bbs-core [`Database`].
 pub struct BbsHost {
-    db: Database,
-    events_tx: broadcast::Sender<DomainEvent>,
+    pub(crate) db: Database,
+    pub(crate) events_tx: broadcast::Sender<DomainEvent>,
     sessions: RwLock<HashMap<SessionId, SessionRecord>>,
     next_id: AtomicU64,
     advert_bus: Arc<AdvertBus>,
@@ -412,6 +421,9 @@ pub struct BbsHost {
     meshtastic_admin_tx: std::sync::RwLock<
         Option<tokio::sync::mpsc::Sender<bbs_plugin_api::MeshtasticAdminRequest>>,
     >,
+    /// Federation peers and the rooms listed for each; empty when federation
+    /// is off. Posts to a listed room are logged for sync.
+    pub(crate) federation_rooms: std::sync::RwLock<crate::federation::FederationRooms>,
 }
 
 impl BbsHost {
@@ -458,6 +470,7 @@ impl BbsHost {
             node_pubkey: std::sync::RwLock::new(None),
             mesh_key_tx: std::sync::RwLock::new(None),
             meshtastic_admin_tx: std::sync::RwLock::new(None),
+            federation_rooms: std::sync::RwLock::new(Default::default()),
         }
     }
 
@@ -1666,7 +1679,7 @@ impl Host for BbsHost {
             .into_iter()
             .map(|m| AdminMessageRecord {
                 id: m.id.as_i64(),
-                sender: m.sender.as_str().to_owned(),
+                sender: m.sender.to_string(),
                 recipient: m.recipient.as_ref().map(|u| u.as_str().to_owned()),
                 content: m.content,
                 timestamp: m.timestamp.to_rfc3339(),
@@ -3319,8 +3332,13 @@ impl BbsHost {
                                 stage: ComposeStage::AwaitingRecipient,
                             };
                         }
+                        let text = if is_remote_address(reply.trim()) {
+                            format!("{REMOTE_MAIL_REFUSED} Enter recipient username:")
+                        } else {
+                            "Invalid username. Enter recipient username:".into()
+                        };
                         Ok(Response::Prompt {
-                            text: "Invalid username. Enter recipient username:".into(),
+                            text,
                             hide_input: false,
                         })
                     }
@@ -3447,17 +3465,25 @@ impl BbsHost {
                         })
                         .map_err(|e| HostError::Storage(format!("post_direct: {e}")))
                 } else {
-                    self.db
-                        .post_to_room(room_id, &sender, &body, now)
+                    let shared = self
+                        .is_room_shared(room_id)
                         .await
-                        .map(|mid| {
-                            (
-                                mid,
-                                MessageRecipient::Room(room_id.as_i64().to_string()),
-                                "Message posted.".to_owned(),
-                            )
-                        })
-                        .map_err(|e| HostError::Storage(format!("post_to_room: {e}")))
+                        .map_err(|e| HostError::Storage(format!("{e}")))?;
+                    if shared {
+                        self.db
+                            .post_to_room_shared(room_id, &sender, &body, now)
+                            .await
+                    } else {
+                        self.db.post_to_room(room_id, &sender, &body, now).await
+                    }
+                    .map(|mid| {
+                        (
+                            mid,
+                            MessageRecipient::Room(room_id.as_i64().to_string()),
+                            "Message posted.".to_owned(),
+                        )
+                    })
+                    .map_err(|e| HostError::Storage(format!("post_to_room: {e}")))
                 };
                 let (msg_id, event_recipient, confirmation) = match posted {
                     Ok(t) => t,
@@ -3477,7 +3503,7 @@ impl BbsHost {
                     }
                 };
                 let _ = self.events_tx.send(DomainEvent::MessagePosted {
-                    sender,
+                    sender: Author::local(sender),
                     recipient: event_recipient,
                     message_id: msg_id.as_i64() as u64,
                 });
@@ -4649,11 +4675,12 @@ impl BbsHost {
                     .map_err(|e| HostError::Storage(format!("{e}")))?,
                 None => None,
             };
-            let target = msg.map(|m| {
-                if m.sender == me {
-                    m.recipient.unwrap_or(m.sender)
+            // Mail is always local, so the sender is a local user.
+            let target = msg.and_then(|m| {
+                if m.sender.is_local_user(&me) {
+                    m.recipient.or_else(|| m.sender.into_local_username())
                 } else {
-                    m.sender
+                    m.sender.into_local_username()
                 }
             });
             match target {
@@ -5105,7 +5132,7 @@ impl BbsHost {
         let visible: Vec<_> = page
             .messages
             .iter()
-            .filter(|m| !blocked.contains(m.sender.as_str()))
+            .filter(|m| !blocked.contains(&m.sender.block_key()))
             .collect();
 
         // Advance read pointer to last message in the raw page (including
@@ -5181,7 +5208,7 @@ impl BbsHost {
             .map_err(|e| HostError::Storage(format!("{e}")))?;
         let mut visible: Vec<_> = unread
             .iter()
-            .filter(|m| !blocked.contains(m.sender.as_str()))
+            .filter(|m| !blocked.contains(&m.sender.block_key()))
             .collect();
         let older = if visible.len() > MESH_PAGE as usize {
             visible.get(MESH_PAGE as usize).map(|m| m.id)
@@ -5245,7 +5272,7 @@ impl BbsHost {
             }
             .map_err(storage)?;
             match found {
-                Some(m) if blocked.contains(m.sender.as_str()) => {
+                Some(m) if blocked.contains(&m.sender.block_key()) => {
                     at = Some(m.id);
                     last_skipped = Some(m.id);
                 }
@@ -5512,9 +5539,9 @@ impl BbsHost {
                 let direct = MessageStore::get_by_id(&self.db, wanted)
                     .await
                     .map_err(|e| HostError::Storage(format!("{e}")))?
-                    .filter(|m| !blocked.contains(m.sender.as_str()));
+                    .filter(|m| !blocked.contains(&m.sender.block_key()));
                 let visible = match direct {
-                    Some(m) if room_id == MAIL_ROOM_ID => ((m.sender == username
+                    Some(m) if room_id == MAIL_ROOM_ID => ((m.sender.is_local_user(&username)
                         || m.recipient.as_ref() == Some(&username))
                         && m.recipient.is_some())
                     .then_some(m),
@@ -5639,7 +5666,7 @@ impl BbsHost {
         let visible: Vec<_> = page
             .messages
             .iter()
-            .filter(|m| !blocked.contains(m.sender.as_str()))
+            .filter(|m| !blocked.contains(&m.sender.block_key()))
             .collect();
 
         if visible.is_empty() {
@@ -5654,7 +5681,7 @@ impl BbsHost {
             lines.push(format!(
                 "#{} {}: {}{}",
                 msg.id.as_i64(),
-                msg.sender.as_str(),
+                msg.sender,
                 snippet,
                 ellipsis
             ));
@@ -5723,6 +5750,9 @@ impl BbsHost {
                     .map(|(a, b)| (a, Some(b)))
                     .unwrap_or((raw, None));
                 let recipient_str = first.trim_start_matches('@');
+                if is_remote_address(recipient_str) {
+                    return Ok(Response::Error(REMOTE_MAIL_REFUSED.into()));
+                }
                 match Username::new(recipient_str) {
                     Ok(recipient) => {
                         let exists = self
@@ -5819,7 +5849,7 @@ impl BbsHost {
         }
 
         let can_delete = level >= PermissionLevel::Aide
-            || msg.sender == username
+            || msg.sender.is_local_user(&username)
             || msg.recipient.as_ref() == Some(&username);
 
         if !can_delete {
@@ -5832,10 +5862,10 @@ impl BbsHost {
         // audit row commits in the same transaction as the delete, so a
         // privileged destruction of (possibly private) mail is never
         // unaudited. For mail the detail names both parties.
-        if level >= PermissionLevel::Aide && msg.sender != username {
+        if level >= PermissionLevel::Aide && !msg.sender.is_local_user(&username) {
             let detail = match &msg.recipient {
-                Some(r) => format!("by {} to {}", msg.sender.as_str(), r.as_str()),
-                None => format!("by {}", msg.sender.as_str()),
+                Some(r) => format!("by {} to {}", msg.sender, r.as_str()),
+                None => format!("by {}", msg.sender),
             };
             let target = format!("#{id}");
             self.db
@@ -6203,7 +6233,7 @@ impl BbsHost {
     async fn handle_block_user(
         &self,
         session: SessionId,
-        target: Username,
+        target: UserAddress,
         force: Option<bool>,
     ) -> Result<Response, HostError> {
         let (caller, caller_id, _, _) = match self.session_auth_user(session).await {
@@ -6211,58 +6241,70 @@ impl BbsHost {
             Err(r) => return Ok(r),
         };
 
-        if caller == target {
-            return Ok(Response::Error("You cannot block yourself.".into()));
-        }
-
-        let exists = self
-            .db
-            .get_by_username(&target)
-            .await
-            .map_err(|e| HostError::Storage(format!("{e}")))?
-            .is_some();
-        if !exists {
-            return Ok(Response::Error("User not found.".into()));
-        }
+        // A block is stored under the author's block key: `alice` for a local
+        // user, `alice@<site ID>` for a user of a peer site, so blocking
+        // `alice@north` never hides the local `alice`, or the reverse.
+        let display = target.to_string();
+        let key = match &target.site {
+            None => {
+                if caller == target.username {
+                    return Ok(Response::Error("You cannot block yourself.".into()));
+                }
+                let exists = self
+                    .db
+                    .get_by_username(&target.username)
+                    .await
+                    .map_err(|e| HostError::Storage(format!("{e}")))?
+                    .is_some();
+                if !exists {
+                    return Ok(Response::Error("User not found.".into()));
+                }
+                Author::local(target.username.clone()).block_key()
+            }
+            Some(site) => {
+                let site_id = self
+                    .db
+                    .pinned_site_id(site.as_str())
+                    .await
+                    .map_err(|e| HostError::Storage(format!("{e}")))?;
+                let Some(site_id) = site_id else {
+                    return Ok(Response::Error(format!("Unknown site '{site}'.")));
+                };
+                Author::remote(target.username.clone(), site_id, None).block_key()
+            }
+        };
 
         let blocker = caller.as_str();
-        let blocked = target.as_str();
         let currently = self
             .db
-            .is_blocking(blocker, blocked)
+            .is_blocking(blocker, &key)
             .await
             .map_err(|e| HostError::Storage(format!("{e}")))?;
 
+        let block = || async {
+            self.db
+                .block_user(blocker, &key)
+                .await
+                .map_err(|e| HostError::Storage(format!("{e}")))?;
+            Ok::<_, HostError>(Response::Text(format!("'{display}' is now blocked.")))
+        };
         match force {
-            Some(true) => {
-                if currently {
-                    return Ok(Response::Text(format!("'{blocked}' is already blocked.")));
-                }
-                self.db
-                    .block_user(blocker, blocked)
-                    .await
-                    .map_err(|e| HostError::Storage(format!("{e}")))?;
-                Ok(Response::Text(format!("'{blocked}' is now blocked.")))
+            Some(true) if currently => {
+                Ok(Response::Text(format!("'{display}' is already blocked.")))
             }
+            Some(true) => block().await,
+            Some(false) if !currently => Ok(Response::Text(format!(
+                "'{display}' is not currently blocked."
+            ))),
             Some(false) => {
-                if !currently {
-                    return Ok(Response::Text(format!(
-                        "'{blocked}' is not currently blocked."
-                    )));
-                }
-                self.unblock_and_report(caller_id, blocker, blocked).await
+                self.unblock_and_report(caller_id, blocker, &key, &display)
+                    .await
             }
-            None => {
-                if currently {
-                    self.unblock_and_report(caller_id, blocker, blocked).await
-                } else {
-                    self.db
-                        .block_user(blocker, blocked)
-                        .await
-                        .map_err(|e| HostError::Storage(format!("{e}")))?;
-                    Ok(Response::Text(format!("'{blocked}' is now blocked.")))
-                }
+            None if currently => {
+                self.unblock_and_report(caller_id, blocker, &key, &display)
+                    .await
             }
+            None => block().await,
         }
     }
 
@@ -6274,11 +6316,14 @@ impl BbsHost {
     /// Rather than resurface them (which would mean rewinding the pointer and
     /// re-delivering everyone else's messages from that stretch too), say how
     /// many there were and where to start reading. (#367)
+    ///
+    /// `blocked` is the stored block key; `display` is how the user typed it.
     async fn unblock_and_report(
         &self,
         blocker_id: UserId,
         blocker: &str,
         blocked: &str,
+        display: &str,
     ) -> Result<Response, HostError> {
         // Read before the block row goes away — it holds the start point.
         let hidden = self
@@ -6292,7 +6337,7 @@ impl BbsHost {
             .await
             .map_err(|e| HostError::Storage(format!("{e}")))?;
 
-        let mut msg = format!("'{blocked}' is no longer blocked.");
+        let mut msg = format!("'{display}' is no longer blocked.");
         if let Some(h) = hidden {
             let plural = if h.count == 1 { "message" } else { "messages" };
             msg.push_str(&format!(
@@ -7405,7 +7450,7 @@ fn build_message_with_nav(msg: &Message, has_prev: bool, has_next: bool) -> Stri
 
 fn format_message(msg: &Message) -> String {
     let id = msg.id.as_i64();
-    let sender = msg.sender.as_str();
+    let sender = &msg.sender;
     // Collapse embedded newlines so a multiline body doesn't corrupt the listing
     // format (lines are separated by \n in the response text).
     let content = msg.content.replace('\r', "").replace('\n', " ");
@@ -8095,7 +8140,7 @@ mod tests {
             "sysop should receive exactly one notification DM"
         );
         let dm = &page.messages[0];
-        assert_eq!(dm.sender, Username::__internal_system("bbs"));
+        assert_eq!(dm.sender, Author::local(Username::__internal_system("bbs")));
         assert_eq!(dm.recipient.as_ref(), Some(&sysop_name));
         assert!(
             dm.content.contains("newuser"),
@@ -12302,7 +12347,7 @@ mod tests {
         host.process_command(
             sysop_sid,
             Command::BlockUser {
-                target: bob_name.clone(),
+                target: bob_name.clone().into(),
                 force: Some(true),
             },
         )
@@ -12445,7 +12490,7 @@ mod tests {
         host.process_command(
             sysop_sid,
             Command::BlockUser {
-                target: bob_name.clone(),
+                target: bob_name.clone().into(),
                 force: Some(true),
             },
         )
@@ -13094,7 +13139,7 @@ mod tests {
         host.process_command(
             alice_sid,
             Command::BlockUser {
-                target: bob_name.clone(),
+                target: bob_name.clone().into(),
                 force: Some(true),
             },
         )
@@ -13130,7 +13175,7 @@ mod tests {
             .process_command(
                 alice_sid,
                 Command::BlockUser {
-                    target: bob_name.clone(),
+                    target: bob_name.clone().into(),
                     force: Some(false),
                 },
             )
@@ -13176,7 +13221,7 @@ mod tests {
         host.process_command(
             alice_sid,
             Command::BlockUser {
-                target: bob_name.clone(),
+                target: bob_name.clone().into(),
                 force: Some(true),
             },
         )
@@ -13188,7 +13233,7 @@ mod tests {
             .process_command(
                 alice_sid,
                 Command::BlockUser {
-                    target: bob_name.clone(),
+                    target: bob_name.clone().into(),
                     force: Some(false),
                 },
             )
@@ -13256,7 +13301,7 @@ mod tests {
         host.process_command(
             alice_sid,
             Command::BlockUser {
-                target: bob_name.clone(),
+                target: bob_name.clone().into(),
                 force: Some(true),
             },
         )
@@ -13267,7 +13312,7 @@ mod tests {
             .process_command(
                 alice_sid,
                 Command::BlockUser {
-                    target: bob_name.clone(),
+                    target: bob_name.clone().into(),
                     force: Some(false),
                 },
             )
@@ -15848,7 +15893,7 @@ mod tests {
         host.process_command(
             sid,
             Command::BlockUser {
-                target: bob.clone(),
+                target: bob.clone().into(),
                 force: Some(true),
             },
         )

@@ -39,6 +39,7 @@ pub mod meshtastic;
 pub mod permissions;
 pub mod plugin;
 pub mod registry;
+pub mod site;
 pub mod testing;
 pub mod transport;
 
@@ -68,4 +69,5 @@ pub use plugin::Plugin;
 pub use registry::{
     PluginRegistryApi, PluginState, PluginStatus, ProcessPluginConfig, RegistryError,
 };
+pub use site::{Author, RemoteOrigin, SiteId, SiteName, UserAddress};
 pub use transport::{TransportEngine, TransportStats};

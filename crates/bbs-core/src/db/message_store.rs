@@ -7,7 +7,7 @@ use crate::{
     timestamp::Timestamp,
 };
 use async_trait::async_trait;
-use bbs_plugin_api::Username;
+use bbs_plugin_api::{Author, SiteId, SiteName, Username};
 
 // ── Page type ─────────────────────────────────────────────────────────
 
@@ -22,15 +22,41 @@ pub struct MessagePage {
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-fn map_message_row(
-    id: i64,
-    sender: String,
-    recipient: Option<String>,
-    content: String,
-    timestamp: String,
-) -> Result<Message, StoreError> {
+/// Columns every message-returning query selects, in [`MessageRow`] order.
+/// Requires `FROM messages m` joined with [`MESSAGE_ORIGIN_JOIN`].
+pub(crate) const MESSAGE_COLUMNS: &str = "m.id, m.sender, m.recipient, m.content, m.timestamp, \
+     m.origin_site_id, sp.name";
+
+/// Resolves a remote post's site ID to the peer's current display name.
+pub(crate) const MESSAGE_ORIGIN_JOIN: &str =
+    "LEFT JOIN sync_peers sp ON sp.site_id = m.origin_site_id";
+
+/// One row of [`MESSAGE_COLUMNS`].
+pub(crate) type MessageRow = (
+    i64,
+    String,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
+pub(crate) fn map_message_row(row: MessageRow) -> Result<Message, StoreError> {
+    let (id, sender, recipient, content, timestamp, origin_site_id, origin_label) = row;
     let sender = Username::try_from(sender)
         .map_err(|e| StoreError::Decode(format!("invalid stored sender: {e}")))?;
+    let sender = match origin_site_id {
+        None => Author::local(sender),
+        Some(site) => {
+            let site = SiteId::new(site)
+                .map_err(|e| StoreError::Decode(format!("invalid stored origin: {e}")))?;
+            // A peer renamed to something no longer valid just loses its
+            // label; it is display-only.
+            let label = origin_label.and_then(|l| SiteName::new(l).ok());
+            Author::remote(sender, site, label)
+        }
+    };
     let recipient = recipient
         .map(Username::try_from)
         .transpose()
@@ -343,16 +369,13 @@ impl Database {
 impl MessageStore for Database {
     async fn get_by_id(&self, id: MessageId) -> Result<Option<Message>, StoreError> {
         let mid = id.as_i64();
-        let row = sqlx::query!(
-            r#"SELECT id AS "id!", sender AS "sender!", recipient, content AS "content!",
-                      timestamp AS "timestamp!"
-               FROM messages WHERE id = ?"#,
-            mid
-        )
+        let row = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} WHERE m.id = ?"
+        ))
+        .bind(mid)
         .fetch_optional(&self.read_pool)
         .await?;
-        row.map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
-            .transpose()
+        row.map(map_message_row).transpose()
     }
 
     async fn list_in_room(
@@ -366,26 +389,18 @@ impl MessageStore for Database {
         let after = after_id.map(|id| id.as_i64()).unwrap_or(i64::MIN);
         let fetch = (limit + 1) as i64;
 
-        let rows = sqlx::query!(
-            r#"
-            SELECT m.id AS "id!", m.sender AS "sender!", m.recipient,
-                   m.content AS "content!", m.timestamp AS "timestamp!"
-            FROM messages m
-            JOIN room_messages rm ON rm.message_id = m.id
-            WHERE rm.room_id = ? AND m.id > ?
-            ORDER BY m.id
-            LIMIT ?
-            "#,
-            rid,
-            after,
-            fetch
-        )
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} JOIN room_messages rm ON rm.message_id = m.id WHERE rm.room_id = ? AND m.id > ? ORDER BY m.id LIMIT ?"
+        ))
+        .bind(rid)
+        .bind(after)
+        .bind(fetch)
         .fetch_all(&self.read_pool)
         .await?;
 
         let messages: Vec<Message> = rows
             .into_iter()
-            .map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
+            .map(map_message_row)
             .collect::<Result<_, _>>()?;
 
         Ok(build_page(messages, limit))
@@ -401,28 +416,19 @@ impl MessageStore for Database {
         let after = after_id.map(|id| id.as_i64()).unwrap_or(i64::MIN);
         let fetch = (limit + 1) as i64;
 
-        let rows = sqlx::query!(
-            r#"
-            SELECT id AS "id!", sender AS "sender!", recipient,
-                   content AS "content!", timestamp AS "timestamp!"
-            FROM messages
-            WHERE (sender = ? OR recipient = ?)
-              AND recipient IS NOT NULL
-              AND id > ?
-            ORDER BY id
-            LIMIT ?
-            "#,
-            uname,
-            uname,
-            after,
-            fetch
-        )
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} WHERE (m.sender = ? OR m.recipient = ?) AND m.recipient IS NOT NULL AND m.id > ? ORDER BY m.id LIMIT ?"
+        ))
+        .bind(uname)
+        .bind(uname)
+        .bind(after)
+        .bind(fetch)
         .fetch_all(&self.read_pool)
         .await?;
 
         let messages: Vec<Message> = rows
             .into_iter()
-            .map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
+            .map(map_message_row)
             .collect::<Result<_, _>>()?;
 
         Ok(build_page(messages, limit))
@@ -646,25 +652,15 @@ impl MessageStore for Database {
         let rid = room_id.as_i64();
         let lim = limit as i64;
 
-        let rows = sqlx::query!(
-            r#"
-            SELECT m.id AS "id!", m.sender AS "sender!", m.recipient,
-                   m.content AS "content!", m.timestamp AS "timestamp!"
-            FROM messages m
-            JOIN room_messages rm ON rm.message_id = m.id
-            WHERE rm.room_id = ?
-            ORDER BY m.id DESC
-            LIMIT ?
-            "#,
-            rid,
-            lim
-        )
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} JOIN room_messages rm ON rm.message_id = m.id WHERE rm.room_id = ? ORDER BY m.id DESC LIMIT ?"
+        ))
+        .bind(rid)
+        .bind(lim)
         .fetch_all(&self.read_pool)
         .await?;
 
-        rows.into_iter()
-            .map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
-            .collect()
+        rows.into_iter().map(map_message_row).collect()
     }
 
     async fn count_in_room(&self, room_id: RoomId) -> Result<u64, StoreError> {
@@ -696,20 +692,14 @@ impl MessageStore for Database {
     ) -> Result<Option<Message>, StoreError> {
         let rid = room_id.as_i64();
         let after = after.map(|id| id.as_i64()).unwrap_or(i64::MIN);
-        let row = sqlx::query!(
-            r#"SELECT m.id AS "id!", m.sender AS "sender!", m.recipient,
-                      m.content AS "content!", m.timestamp AS "timestamp!"
-               FROM messages m
-               JOIN room_messages rm ON rm.message_id = m.id
-               WHERE rm.room_id = ? AND m.id > ?
-               ORDER BY m.id ASC LIMIT 1"#,
-            rid,
-            after
-        )
+        let row = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} JOIN room_messages rm ON rm.message_id = m.id WHERE rm.room_id = ? AND m.id > ? ORDER BY m.id ASC LIMIT 1"
+        ))
+        .bind(rid)
+        .bind(after)
         .fetch_optional(&self.read_pool)
         .await?;
-        row.map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
-            .transpose()
+        row.map(map_message_row).transpose()
     }
 
     async fn prev_in_room(
@@ -719,20 +709,14 @@ impl MessageStore for Database {
     ) -> Result<Option<Message>, StoreError> {
         let rid = room_id.as_i64();
         let before = before.map(|id| id.as_i64()).unwrap_or(i64::MAX);
-        let row = sqlx::query!(
-            r#"SELECT m.id AS "id!", m.sender AS "sender!", m.recipient,
-                      m.content AS "content!", m.timestamp AS "timestamp!"
-               FROM messages m
-               JOIN room_messages rm ON rm.message_id = m.id
-               WHERE rm.room_id = ? AND m.id < ?
-               ORDER BY m.id DESC LIMIT 1"#,
-            rid,
-            before
-        )
+        let row = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} JOIN room_messages rm ON rm.message_id = m.id WHERE rm.room_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT 1"
+        ))
+        .bind(rid)
+        .bind(before)
         .fetch_optional(&self.read_pool)
         .await?;
-        row.map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
-            .transpose()
+        row.map(map_message_row).transpose()
     }
 
     async fn next_direct(
@@ -742,20 +726,15 @@ impl MessageStore for Database {
     ) -> Result<Option<Message>, StoreError> {
         let uname = username.as_str();
         let after = after.map(|id| id.as_i64()).unwrap_or(i64::MIN);
-        let row = sqlx::query!(
-            r#"SELECT id AS "id!", sender AS "sender!", recipient,
-                      content AS "content!", timestamp AS "timestamp!"
-               FROM messages
-               WHERE (sender = ? OR recipient = ?) AND recipient IS NOT NULL AND id > ?
-               ORDER BY id ASC LIMIT 1"#,
-            uname,
-            uname,
-            after
-        )
+        let row = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} WHERE (m.sender = ? OR m.recipient = ?) AND m.recipient IS NOT NULL AND m.id > ? ORDER BY m.id ASC LIMIT 1"
+        ))
+        .bind(uname)
+        .bind(uname)
+        .bind(after)
         .fetch_optional(&self.read_pool)
         .await?;
-        row.map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
-            .transpose()
+        row.map(map_message_row).transpose()
     }
 
     async fn prev_direct(
@@ -765,20 +744,15 @@ impl MessageStore for Database {
     ) -> Result<Option<Message>, StoreError> {
         let uname = username.as_str();
         let before = before.map(|id| id.as_i64()).unwrap_or(i64::MAX);
-        let row = sqlx::query!(
-            r#"SELECT id AS "id!", sender AS "sender!", recipient,
-                      content AS "content!", timestamp AS "timestamp!"
-               FROM messages
-               WHERE (sender = ? OR recipient = ?) AND recipient IS NOT NULL AND id < ?
-               ORDER BY id DESC LIMIT 1"#,
-            uname,
-            uname,
-            before
-        )
+        let row = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages m {MESSAGE_ORIGIN_JOIN} WHERE (m.sender = ? OR m.recipient = ?) AND m.recipient IS NOT NULL AND m.id < ? ORDER BY m.id DESC LIMIT 1"
+        ))
+        .bind(uname)
+        .bind(uname)
+        .bind(before)
         .fetch_optional(&self.read_pool)
         .await?;
-        row.map(|r| map_message_row(r.id, r.sender, r.recipient, r.content, r.timestamp))
-            .transpose()
+        row.map(map_message_row).transpose()
     }
 
     async fn latest_direct_to(&self, username: &Username) -> Result<Option<MessageId>, StoreError> {

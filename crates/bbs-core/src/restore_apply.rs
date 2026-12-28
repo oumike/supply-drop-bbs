@@ -183,6 +183,13 @@ async fn apply(
     // tie to the database it was written for, so left beside the restored file
     // SQLite would replay it onto that file. Move them away before the swap,
     // and put them back if the swap fails so the live database keeps its own.
+    // A restore rewinds the federation log, so the restored file gets a new
+    // epoch before it goes live; peers that see it read the log again from
+    // the start instead of skipping positions that are about to be reused.
+    new_federation_epoch(pending)
+        .await
+        .map_err(|e| format!("preparing the restored database for federation: {e}"))?;
+
     // Flush the file first: if that fails nothing has been moved yet.
     sync_file_blocking(pending)
         .await
@@ -198,6 +205,26 @@ async fn apply(
     sync_dir(Some(dir_of(db_path)));
     info!("database restore applied");
     Ok((snapshot, has_wal_copy))
+}
+
+/// Give the staged database file a new federation epoch.
+async fn new_federation_epoch(pending: &Path) -> Result<(), sqlx::Error> {
+    // Not a file: installing it fails below with a clearer reason.
+    if !pending.is_file() {
+        return Ok(());
+    }
+    use sqlx::{
+        sqlite::{SqliteConnectOptions, SqliteJournalMode},
+        ConnectOptions as _, Connection as _,
+    };
+    let mut conn = SqliteConnectOptions::new()
+        .filename(pending)
+        .create_if_missing(false)
+        .journal_mode(SqliteJournalMode::Delete)
+        .connect()
+        .await?;
+    crate::db::rotate_epoch_in(&mut conn).await?;
+    conn.close().await
 }
 
 /// Rename `<db>-wal` and `<db>-shm` to `<name>.restore-aside`, returning the
@@ -647,6 +674,37 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    // A restore rewinds the federation log, so the restored file must carry
+    // a new epoch; its site ID stays.
+    #[tokio::test]
+    async fn applying_a_restore_gives_the_database_a_new_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bbs.sqlite");
+        plain_db(&db, &["live"]).await;
+        let pending = dir.path().join("pending_restore.db");
+        let pool = make_db(&pending, &["restored"]).await;
+        sqlx::query("CREATE TABLE sync_meta (id INTEGER PRIMARY KEY, site_id TEXT, epoch TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sync_meta VALUES (1, 'site', 'old-epoch')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let out = apply_pending_restore(dir.path(), &db, None).await;
+        assert!(matches!(out, ApplyOutcome::Applied { .. }), "{out:?}");
+        let pool = make_db(&db, &[]).await;
+        let (site, epoch): (String, String) =
+            sqlx::query_as("SELECT site_id, epoch FROM sync_meta WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(site, "site");
+        assert_ne!(epoch, "old-epoch");
     }
 
     #[tokio::test]
