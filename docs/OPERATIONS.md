@@ -915,6 +915,85 @@ The options are independent and compose naturally:
 | `false` | no | All registrations get full access immediately |
 | `false` | yes | Full access immediately; guest room exists as an ordinary room |
 
+## Federation
+
+Federation shares chosen public rooms between two Supply Drop BBS sites over
+IP. Posts made on either site appear on the other within about `poll_secs`
+(default 30 seconds), with the author shown as `alice@north`. Mail and
+staff-only rooms never leave the site. The design is in
+[ADR-0014](adr/0014-bbs-federation-over-ip.md); every config key is in
+[CONFIG.md](CONFIG.md#pluginsfederation---sync-public-rooms-with-other-sites-only-if-federation-feature-enabled).
+
+### Setting up a peering
+
+Both sysops do the same steps, each from their own side.
+
+1. Agree on site names (`north`, `south`), the rooms to share, and how the
+   two machines reach each other. Use a LAN or a VPN; across the internet use
+   a TLS reverse proxy (see [Reverse-proxy setup](#reverse-proxy-setup-https))
+   and an `https://` URL.
+2. One sysop generates the shared secret and sends it privately to the other.
+   Each stores it in a file only the service user can read:
+
+   ```sh
+   head -c 48 /dev/urandom | base64 | sudo tee /etc/supply-drop-bbs/federation-south.secret >/dev/null
+   sudo chown supply-drop:supply-drop /etc/supply-drop-bbs/federation-south.secret
+   sudo chmod 600 /etc/supply-drop-bbs/federation-south.secret
+   ```
+
+3. Add `[plugins.federation]` and a `[[plugins.federation.peers]]` entry,
+   create the shared rooms if they don't exist, and restart the BBS.
+4. Check the link from both sides:
+
+   ```sh
+   sudo -u supply-drop supply-drop-bbs federation status
+   ```
+
+On first contact each site records the other's position and its hidden site
+ID. Old posts are not copied: only posts made after first contact sync.
+
+### Checking the link
+
+`federation status` shows this site's ID and, for each peer, the pinned site
+ID, the last successful exchange, the last error, the number of received
+posts that were skipped, and any listed rooms that are missing or can't be
+shared here. A room syncs only when both sysops list it, so if posts flow
+one way only, compare the two `rooms` lists.
+
+When a peer can't be reached, requests back off from `poll_secs` up to two
+minutes between tries. The error is logged once when it starts and once more
+when it changes, and `sync restored` is logged when the link comes back.
+
+### When a peer's site ID changes
+
+Each site pins its peer's site ID on first contact. If a different ID shows
+up, sync with that peer stops and status shows the new ID as **PENDING**:
+
+- **The peer reinstalled or rebuilt from scratch.** Confirm with their
+  sysop, then accept the new ID:
+
+  ```sh
+  sudo -u supply-drop supply-drop-bbs federation trust south
+  ```
+
+- **Two sites report the same ID**, because one was set up by copying the
+  other's database or backup. On the copy, give it a new ID, then have each of
+  its peers run `federation trust` for it:
+
+  ```sh
+  sudo -u supply-drop supply-drop-bbs federation new-id
+  ```
+
+Both commands are recorded in the audit log.
+
+### After a restore
+
+Restoring a backup gives the database a new sync epoch. Peers notice the
+change and read this site's shared posts again from the start; posts they
+already have are recognised and skipped. Posts made here after the backup was
+taken are lost as usual, and remote posts deleted here after the backup come
+back.
+
 ## Disaster recovery
 
 ### Corrupted database

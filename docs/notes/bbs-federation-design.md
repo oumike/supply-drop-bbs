@@ -1,7 +1,7 @@
 # BBS-to-BBS sync: design
 
 **Date:** 2026-12-27
-**Status:** Design approved for implementation (stage 1). No code is written yet.
+**Status:** Stage 1 implemented; see [ADR-0014](../adr/0014-bbs-federation-over-ip.md).
 **Code references:** as of commit `2d806a3`
 **Branch:** `feat/bbs-federation`
 
@@ -100,7 +100,7 @@ rooms       = ["Lobby", "Events"]
 - Site names are 1-12 characters: `a-z`, `0-9`, `-`. They are kept short because
   they use up space in every radio reply.
 - Startup fails with a readable error for a malformed or duplicate site name, an
-  unreadable secret, or a listed room that is staff-only or Mail. A room that
+  unreadable secret, a secret file other users can read, or a listed room that is staff-only or Mail. A room that
   does not exist yet gives a warning and is skipped.
 - Only posts made after a room is first shared (with any peer) are synced, so
   enabling this does not hand everyone a backlog of old unread posts. A peer
@@ -269,7 +269,7 @@ for direct messages, which are always local in stage 1.
 
 | Situation | Behaviour |
 |---|---|
-| Peer unreachable | Back off up to 10 minutes; log on state change, not on every try |
+| Peer unreachable | Back off up to 2 minutes; log on state change, not on every try |
 | Wrong secret | Same, with a distinct error in `federation status` |
 | Peer's site ID changed, or matches ours | Stop syncing with it and say how to fix it |
 | One bad post in a batch | Skip it, log it, carry on past it. It is not fetched again, so it counts towards a per-peer "skipped" total shown in `federation status` |
@@ -282,8 +282,9 @@ for direct messages, which are always local in stage 1.
   the default set (the runtime setting is what keeps it off). It holds the HTTP
   server, client and poll loop. It reuses `axum` and `reqwest`, which are
   already in the workspace.
-- New `Host` methods to export and import posts. Storage and permission rules
-  stay in `bbs-core`.
+- Inherent `BbsHost` methods (in `bbs_core::federation`) to export and import
+  posts, not `Host` trait methods: only the federation crate calls them, so they
+  stay off the plugin contract. Storage and permission rules stay in `bbs-core`.
 - Config under `PluginsConfig` in `src/config.rs`; startup and shutdown beside
   the other plugins in `src/main.rs`.
 - `crates/bbs-core/src/restore_apply.rs` applies restores and is where the epoch

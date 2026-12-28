@@ -97,6 +97,7 @@ The config is split into the following top-level sections:
 | `[plugins.cli]`        | CLI transport: socket path, permissions           |
 | `[plugins.mesh]`       | Mesh transport: bridge address, retry policy      |
 | `[plugins.web]`        | Web admin: bind, CSRF, CSP, config editor path    |
+| `[plugins.federation]` | Sync public rooms with other BBS sites over IP    |
 | `[plugins.<other>]`    | Per-plugin sections for any other loaded plugins  |
 
 Sections referencing plugins not loaded at compile time are an
@@ -759,6 +760,71 @@ it applies on the next mesh reconnect).
 If `bind` is `0.0.0.0` and `external_origin` is unset, startup
 fails with an error: binding to all interfaces without specifying
 the public origin makes CSRF protection unsafe.
+
+## `[plugins.federation]` - sync public rooms with other sites (only if `federation` feature enabled)
+
+Federation lets two Supply Drop BBS instances share chosen public rooms, so
+people on either site can read and reply to the same conversation. Each site
+asks each peer for new posts every `poll_secs` over HTTP. The design is in
+[ADR-0014](adr/0014-bbs-federation-over-ip.md); day-to-day running is in
+[OPERATIONS.md](OPERATIONS.md#federation).
+
+```toml
+[plugins.federation]
+enabled   = true
+site_name = "north"                 # how peers label your users: alice@north
+listen    = "10.8.0.1:8090"         # where peers reach this BBS
+poll_secs = 30
+
+[[plugins.federation.peers]]
+name        = "south"               # your label for their users: bob@south
+url         = "http://10.8.0.2:8090"
+secret_file = "/etc/supply-drop-bbs/federation-south.secret"
+rooms       = ["General", "Weather"]
+```
+
+| Key         | Type    | Default            | Required | Description |
+|-------------|---------|--------------------|----------|-------------|
+| `enabled`   | bool    | `false`            | no       | Start the federation service. Everything else is ignored while this is false. |
+| `site_name` | string  | —                  | when enabled | This site's short name. Peers normally use the same name for you. |
+| `listen`    | string  | `"127.0.0.1:8090"` | no       | Address peers connect to. Must be reachable from every peer. |
+| `poll_secs` | integer | `30`               | no       | Seconds between requests to each peer. At least 1. |
+| `peers`     | array   | `[]`               | no       | One `[[plugins.federation.peers]]` table per peer site. |
+
+Each peer:
+
+| Key           | Type     | Required | Description |
+|---------------|----------|----------|-------------|
+| `name`        | string   | **yes**  | Your label for this peer. Shown after their users' names (`bob@south`) and used by `supply-drop-bbs federation trust`. |
+| `url`         | string   | **yes**  | The peer's `listen` address, as `http://` or `https://`. |
+| `secret_file` | path     | **yes**  | File holding the secret shared with this peer only. |
+| `rooms`       | string[] | **yes**  | Rooms to share with this peer. |
+
+**Site names** are 1–12 characters of `a-z`, `0-9` and `-`, and are stored in
+lower case. Peer names must differ from each other and from `site_name`.
+
+**Rooms** sync only when both sysops list the same room for each other. Names
+match without regard to case. A room listed here that does not exist yet is
+skipped with a warning until it is created; mail and staff-only rooms are
+refused, because their posts must not leave this site.
+
+**Secrets.** Use a different secret for each peer pair, at least 32
+characters long, and give the same value to the sysop of that peer by a
+private channel. The file must be readable only by the BBS user:
+
+```sh
+head -c 48 /dev/urandom | base64 > /etc/supply-drop-bbs/federation-south.secret
+chown supply-drop:supply-drop /etc/supply-drop-bbs/federation-south.secret
+chmod 600 /etc/supply-drop-bbs/federation-south.secret
+```
+
+**Network.** Plain HTTP sends posts and the secret unencrypted. Use it only
+on a LAN or a VPN such as WireGuard or Tailscale. Across the internet, put a
+TLS reverse proxy in front of `listen` and give peers an `https://` URL.
+
+The BBS refuses to start when the federation config is invalid: a bad site
+name, a duplicate name or secret, an unreadable, short or group-readable
+secret file, a URL that is not HTTP(S), or a room that cannot be shared.
 
 ## `[[plugins.process]]` - externally-spawned transport plugins (only if `transport-process` feature enabled)
 
