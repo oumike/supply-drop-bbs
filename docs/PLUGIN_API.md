@@ -33,7 +33,7 @@ fastest way to get one is the Debian package:
 ```sh
 ARCH=$(dpkg --print-architecture)
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
+  "https://github.com/oumike/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
   -o supply-drop-bbs.deb
 sudo dpkg -i supply-drop-bbs.deb
 sudo supply-drop-bbs setup   # answer the wizard; pick USB transport
@@ -50,7 +50,7 @@ runs alongside it.
 itself or want to test unreleased changes):
 
 ```sh
-git clone https://github.com/Mesh-America/supply-drop-bbs
+git clone https://github.com/oumike/supply-drop-bbs
 cd supply-drop-bbs
 cargo build --release
 ./target/release/supply-drop-bbs setup
@@ -61,7 +61,7 @@ your plugin's `Cargo.toml`:
 
 ```toml
 [dependencies]
-bbs-plugin-api = { git = "https://github.com/Mesh-America/supply-drop-bbs", version = "0.12" }
+bbs-plugin-api = { git = "https://github.com/oumike/supply-drop-bbs", version = "0.12" }
 ```
 
 Using the semver range `"0.12"` picks up patch releases automatically.

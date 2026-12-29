@@ -473,7 +473,7 @@ If you prefer Rust, the `bbs-plugin-api` crate exports the IPC types:
 
 ```rust
 // Cargo.toml:
-// bbs-plugin-api = { git = "https://github.com/Mesh-America/supply-drop-bbs" }
+// bbs-plugin-api = { git = "https://github.com/oumike/supply-drop-bbs" }
 
 use bbs_plugin_api::ipc::{HostMsg, PluginMsg};
 use std::io::{self, BufRead, Write};

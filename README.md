@@ -6,12 +6,12 @@
 
 <p align="center">
   A bulletin-board system for LoRa mesh networks, built in Rust.<br/>
-  <a href="https://github.com/Mesh-America/supply-drop-bbs/actions/workflows/ci.yml">
-    <img src="https://github.com/Mesh-America/supply-drop-bbs/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  <a href="https://github.com/oumike/supply-drop-bbs/actions/workflows/ci.yml">
+    <img src="https://github.com/oumike/supply-drop-bbs/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
   &nbsp;
-  <a href="https://github.com/Mesh-America/supply-drop-bbs/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Mesh-America/supply-drop-bbs?color=3a8ad8" alt="Latest release" />
+  <a href="https://github.com/oumike/supply-drop-bbs/releases/latest">
+    <img src="https://img.shields.io/github/v/release/oumike/supply-drop-bbs?color=3a8ad8" alt="Latest release" />
   </a>
   &nbsp;
   <a href="LICENSE">
@@ -76,7 +76,7 @@ Specifically, this project bakes in from day 1:
 
 Pre-built packages and binaries for Raspberry Pi (aarch64, armv7) and x86-64
 Linux are attached to each
-[GitHub Release](https://github.com/Mesh-America/supply-drop-bbs/releases).
+[GitHub Release](https://github.com/oumike/supply-drop-bbs/releases).
 
 ### Option 1: Debian package (recommended)
 
@@ -89,14 +89,14 @@ Run this on your Pi or Linux box. It auto-detects your architecture:
 ```sh
 ARCH=$(dpkg --print-architecture)   # arm64, armhf, or amd64
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
+  "https://github.com/oumike/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
   -o supply-drop-bbs.deb
 sudo dpkg -i supply-drop-bbs.deb
 sudo supply-drop-bbs setup
 sudo systemctl start supply-drop-bbs
 ```
 
-Or download manually from the [latest release](https://github.com/Mesh-America/supply-drop-bbs/releases/latest):
+Or download manually from the [latest release](https://github.com/oumike/supply-drop-bbs/releases/latest):
 
 | Hardware | File |
 |---|---|
@@ -111,9 +111,9 @@ Download the binary directly and verify the checksum before running it.
 ```sh
 # Example for Raspberry Pi 4 (arm64):
 TAG=v0.12.0   # replace with the latest release tag
-curl -fsSL "https://github.com/Mesh-America/supply-drop-bbs/releases/download/${TAG}/supply-drop-bbs-${TAG}-aarch64-unknown-linux-gnu" \
+curl -fsSL "https://github.com/oumike/supply-drop-bbs/releases/download/${TAG}/supply-drop-bbs-${TAG}-aarch64-unknown-linux-gnu" \
      -o supply-drop-bbs
-curl -fsSL "https://github.com/Mesh-America/supply-drop-bbs/releases/download/${TAG}/SHA256SUMS" \
+curl -fsSL "https://github.com/oumike/supply-drop-bbs/releases/download/${TAG}/SHA256SUMS" \
      -o SHA256SUMS
 grep "supply-drop-bbs-${TAG}-aarch64-unknown-linux-gnu" SHA256SUMS | sha256sum -c
 sudo install -m 755 supply-drop-bbs /usr/local/bin/supply-drop-bbs
@@ -130,7 +130,7 @@ If you prefer a wizard that handles everything (including optional
 and review the script first, then run it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Mesh-America/supply-drop-bbs/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/oumike/supply-drop-bbs/main/install.sh \
      -o install.sh
 less install.sh    # read it before running
 sudo bash install.sh

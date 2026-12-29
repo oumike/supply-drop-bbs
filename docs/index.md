@@ -14,7 +14,7 @@ hero:
       link: /INTRO
     - theme: alt
       text: View on GitHub
-      link: https://github.com/Mesh-America/supply-drop-bbs
+      link: https://github.com/oumike/supply-drop-bbs
     - theme: alt
       text: 💚 Pitch In
       link: https://meshamerica.com/pitch-in/
@@ -57,7 +57,7 @@ features:
 ```sh
 ARCH=$(dpkg --print-architecture)
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
+  "https://github.com/oumike/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
   -o supply-drop-bbs.deb
 sudo dpkg -i supply-drop-bbs.deb
 sudo supply-drop-bbs setup

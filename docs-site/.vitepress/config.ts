@@ -39,7 +39,7 @@ export default defineConfig({
       { text: 'Docs', link: '/INTRO' },
       {
         text: 'GitHub',
-        link: 'https://github.com/Mesh-America/supply-drop-bbs',
+        link: 'https://github.com/oumike/supply-drop-bbs',
       },
       { text: 'Mesh America', link: 'https://meshamerica.com' },
       { text: '💚 Pitch In', link: 'https://meshamerica.com/pitch-in/' },
@@ -129,7 +129,7 @@ export default defineConfig({
     socialLinks: [
       {
         icon: 'github',
-        link: 'https://github.com/Mesh-America/supply-drop-bbs',
+        link: 'https://github.com/oumike/supply-drop-bbs',
       },
     ],
 
