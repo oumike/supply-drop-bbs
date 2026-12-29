@@ -132,6 +132,16 @@ enum Commands {
         action: RoomAction,
     },
 
+    /// BBS-to-BBS sync of public rooms (`[plugins.federation]`).
+    ///
+    /// Works on the database directly; a running BBS picks the changes up
+    /// on its next poll, with no restart.
+    #[cfg(feature = "federation")]
+    Federation {
+        #[command(subcommand)]
+        action: FederationAction,
+    },
+
     /// Manage externally-spawned transport plugins.
     ///
     /// These commands modify config.toml directly. Changes take effect on the
@@ -370,6 +380,31 @@ enum RoomAction {
         #[arg(long, value_parser = parse_read_order)]
         read_order: String,
     },
+}
+
+/// `federation` subcommands.
+#[cfg(feature = "federation")]
+#[derive(Subcommand, Debug)]
+enum FederationAction {
+    /// List each peer's last sync, last error, position, skipped posts, and
+    /// listed rooms that cannot be shared here.
+    Status,
+
+    /// Accept a peer's changed site ID (after the peer was reinstalled).
+    ///
+    /// Its users' posts and blocks move to the new ID, and sync restarts
+    /// from the peer's current position.
+    Trust {
+        /// Peer name, as in `[[plugins.federation.peers]]`.
+        peer: String,
+    },
+
+    /// Give this BBS a new site ID and epoch.
+    ///
+    /// Run this on a BBS that was set up from another's backup. Every peer
+    /// then sees a changed site ID, and its sysop must run
+    /// `federation trust` for this BBS.
+    NewId,
 }
 
 /// Normalise a `--read-order` argument (`oldest`/`newest`, with or without a
@@ -703,6 +738,8 @@ async fn main() {
         Some(Commands::Restore { ref action }) => cmd_restore(&cli, action).await,
         Some(Commands::User { ref action }) => cmd_user(&cli, action).await,
         Some(Commands::Room { ref action }) => cmd_room(&cli, action).await,
+        #[cfg(feature = "federation")]
+        Some(Commands::Federation { ref action }) => cmd_federation(&cli, action).await,
         #[cfg(feature = "transport-process")]
         Some(Commands::Plugin { action }) => cmd_plugin(config_path.as_deref(), action),
         Some(Commands::Metrics) => cmd_metrics(),
@@ -1283,7 +1320,8 @@ async fn cmd_run(cli: &Cli) {
         std::process::exit(1);
     }
 
-    let host: Arc<dyn bbs_plugin_api::Host> = Arc::new(bbs);
+    let bbs = Arc::new(bbs);
+    let host: Arc<dyn bbs_plugin_api::Host> = Arc::clone(&bbs) as _;
     info!("host initialised");
 
     // ── 6. Backup task ───────────────────────────────────────────────────────
@@ -1392,6 +1430,13 @@ async fn cmd_run(cli: &Cli) {
     // errors at start are fatal.  Plugins are stopped in reverse order on
     // shutdown.  Only compiled-in plugins appear here (cargo features gate
     // what's available — see ADR-0004).
+
+    // Federation first, so shared rooms are logged before any transport
+    // accepts a post.
+    #[cfg(feature = "federation")]
+    let federation = init_federation(&cfg.plugins.federation, Arc::clone(&bbs)).await;
+    #[cfg(not(feature = "federation"))]
+    drop(bbs);
 
     #[cfg(feature = "transport-cli")]
     let cli_transport = init_cli_plugin(&cfg.plugins.cli, Arc::clone(&host)).await;
@@ -1554,7 +1599,38 @@ async fn cmd_run(cli: &Cli) {
         }
     }
 
+    #[cfg(feature = "federation")]
+    if let Some(f) = federation {
+        f.stop().await;
+    }
+
     info!("supply-drop-bbs stopped");
+}
+
+/// Validate `[plugins.federation]` and start it. Returns `None` when it is
+/// off; exits the process on a configuration error.
+#[cfg(feature = "federation")]
+async fn init_federation(
+    cfg: &bbs_federation::FederationConfig,
+    host: Arc<BbsHost>,
+) -> Option<bbs_federation::FederationService> {
+    if !cfg.enabled {
+        return None;
+    }
+    let validated = match cfg.validate() {
+        Ok(v) => v,
+        Err(e) => {
+            error!("{e}");
+            std::process::exit(1);
+        }
+    };
+    match bbs_federation::FederationService::start(validated, host).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            error!("{e}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Initialise and start the mesh transport plugin.
@@ -2987,6 +3063,116 @@ async fn cmd_user(cli: &Cli, action: &UserAction) {
                     std::process::exit(1);
                 }
             }
+        }
+    }
+}
+
+#[cfg(feature = "federation")]
+async fn cmd_federation(cli: &Cli, action: &FederationAction) {
+    use bbs_core::federation::{federation_status, FederationRooms};
+    use bbs_plugin_api::Host as _;
+
+    let cfg = load_config(cli);
+    let db_path = cfg
+        .database
+        .path
+        .as_ref()
+        .expect("database.path set by resolve()");
+    let db = open_database(db_path).await;
+
+    let fed = &cfg.plugins.federation;
+    let peer_name = |raw: &str| {
+        bbs_plugin_api::SiteName::new(raw)
+            .map(|n| n.as_str().to_owned())
+            .unwrap_or_else(|_| raw.to_owned())
+    };
+    let fail = |e: &dyn std::fmt::Display| -> ! {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    };
+
+    match action {
+        FederationAction::Status => {
+            let meta = db.site_meta().await.unwrap_or_else(|e| fail(&e));
+            println!(
+                "federation: {}",
+                if fed.enabled { "enabled" } else { "disabled" }
+            );
+            println!("site name:  {}", fed.site_name);
+            println!("site ID:    {}", meta.site_id);
+            println!("epoch:      {}", meta.epoch);
+            let rooms = FederationRooms::new(
+                fed.peers
+                    .iter()
+                    .map(|p| (peer_name(&p.name), p.rooms.clone())),
+            );
+            let peers = federation_status(&db, &rooms)
+                .await
+                .unwrap_or_else(|e| fail(&e));
+            if peers.is_empty() {
+                println!("\nno peers configured");
+            }
+            for p in peers {
+                let s = &p.state;
+                println!("\npeer {}", s.name);
+                println!(
+                    "  site ID:       {}",
+                    s.site_id.as_deref().unwrap_or("(not yet contacted)")
+                );
+                if let Some(pending) = &s.pending_site_id {
+                    println!(
+                        "  PENDING ID:    {pending} (run `federation trust {}` to accept)",
+                        s.name
+                    );
+                }
+                println!(
+                    "  position:      {}",
+                    s.position
+                        .map_or_else(|| "(none)".to_owned(), |n| n.to_string())
+                );
+                println!(
+                    "  last success:  {}",
+                    s.last_success_at.as_deref().unwrap_or("never")
+                );
+                println!(
+                    "  last error:    {}",
+                    s.last_error.as_deref().unwrap_or("none")
+                );
+                println!("  skipped posts: {}", s.skipped);
+                if !p.missing_rooms.is_empty() {
+                    println!("  rooms not shareable here: {}", p.missing_rooms.join(", "));
+                }
+            }
+        }
+        FederationAction::Trust { peer } => {
+            let name = peer_name(peer);
+            let (old, new) = db.trust_peer(&name).await.unwrap_or_else(|e| fail(&e));
+            let host = BbsHost::new(db);
+            let detail = format!("peer '{name}' site ID {old} -> {new}");
+            if let Err(e) = host
+                .admin_write_audit("system", "federation_trust", Some(&name), Some(&detail))
+                .await
+            {
+                eprintln!("warning: could not write the audit log: {e}");
+            }
+            println!("trusted the new site ID of '{name}': {new}");
+            println!("sync restarts from its current position on the next poll.");
+        }
+        FederationAction::NewId => {
+            let old = db.site_meta().await.unwrap_or_else(|e| fail(&e));
+            let new = db.new_site_identity().await.unwrap_or_else(|e| fail(&e));
+            let host = BbsHost::new(db);
+            let detail = format!("site ID {} -> {}", old.site_id, new.site_id);
+            if let Err(e) = host
+                .admin_write_audit("system", "federation_new_id", None, Some(&detail))
+                .await
+            {
+                eprintln!("warning: could not write the audit log: {e}");
+            }
+            println!("new site ID: {}", new.site_id);
+            println!(
+                "each peer's sysop must now run `supply-drop-bbs federation trust <this BBS>`."
+            );
         }
     }
 }

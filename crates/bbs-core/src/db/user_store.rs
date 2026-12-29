@@ -439,10 +439,13 @@ impl UserStore for Database {
         .ok_or(StoreError::NotFound)?;
 
         let sender = row.username;
-        let msg_count: i64 =
-            sqlx::query_scalar!("SELECT COUNT(*) FROM messages WHERE sender = ?", sender)
-                .fetch_one(&mut *tx)
-                .await?;
+        // A user of a peer site with the same name is someone else.
+        let msg_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM messages WHERE sender = ? AND origin_site_id IS NULL",
+        )
+        .bind(&sender)
+        .fetch_one(&mut *tx)
+        .await?;
 
         if msg_count > 0 {
             return Err(StoreError::IntegrityViolation(format!(

@@ -723,6 +723,44 @@ The same setting is in the web admin's Rooms page (edit). Running the CLI agains
 
 ---
 
+### `federation status` / `federation trust` / `federation new-id`
+
+```
+supply-drop-bbs federation status
+supply-drop-bbs federation trust <PEER>
+supply-drop-bbs federation new-id
+```
+
+Inspect and repair links to other BBS sites configured under
+`[plugins.federation]` (see [OPERATIONS.md](OPERATIONS.md#federation)). Only
+present in builds with the `federation` feature, which the standard build
+includes and the headless build leaves out. All three work on the database
+directly, so they can run while the BBS is stopped.
+
+- **`status`** shows whether federation is enabled, this site's name, ID and
+  sync epoch, and for each peer: the pinned site ID, any **PENDING** ID waiting
+  to be trusted, the read position, the last success and last error, the
+  number of received posts that were skipped, and listed rooms that are
+  missing or can't be shared here.
+- **`trust <PEER>`** accepts the pending site ID of a peer that was
+  reinstalled, so sync with it resumes. Check with its sysop first.
+- **`new-id`** gives this site a new random ID. Use it on a site set up by
+  copying another site's database; afterwards each of its peers must run
+  `federation trust` for it.
+
+```sh
+supply-drop-bbs federation status
+supply-drop-bbs federation trust south
+```
+
+`trust` and `new-id` are recorded in the audit log.
+
+**Exit codes:** `0` on success; `1` if the peer is unknown, has no pending
+ID, its pending ID already belongs to another peer, or the database cannot be
+opened.
+
+---
+
 ### `contacts list` / `contacts discovered` / `contacts delete`
 
 ```

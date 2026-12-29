@@ -91,7 +91,7 @@ impl Database {
             JOIN room_messages rm ON rm.message_id = m.id
             JOIN user_room_state urs
               ON urs.room_id = rm.room_id AND urs.user_id = ?
-            WHERE m.sender = ?
+            WHERE m.sender || COALESCE('@' || m.origin_site_id, '') = ?
               AND m.id > ?
               AND urs.last_read_message_id IS NOT NULL
               AND m.id <= urs.last_read_message_id

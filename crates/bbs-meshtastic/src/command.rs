@@ -157,7 +157,7 @@ pub fn parse_command(text: &str, prefix: Option<char>, awaiting_reply: bool) -> 
             } else {
                 (None, raw_arg)
             };
-            match Username::new(name) {
+            match name.parse::<bbs_plugin_api::UserAddress>() {
                 Ok(target) => Some(Command::BlockUser { target, force }),
                 Err(_) => Some(Command::Unknown {
                     raw: text.to_owned(),

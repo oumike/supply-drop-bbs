@@ -509,6 +509,21 @@ For direct mail (when you're in the Mail room):
 #<id> [DM→<recipient>] <sender>: <body>
 ```
 
+### Messages from other sites
+
+Your sysop can link some public rooms with another Supply Drop BBS. Posts in
+those rooms then appear on both sites, and posts written on the other site
+show the author with that site's name:
+
+```
+#812 bob@south: Roads clear north of the river.
+```
+
+`bob@south` is a different person from a local user called `bob`. Replies
+you write in a linked room reach the other site too, usually within a
+minute. Mail stays on this site: mail to `bob@south` is refused with
+"Mail to other sites isn't supported yet."
+
 ---
 
 ## 9. Writing messages
@@ -824,6 +839,9 @@ B +<username>
 ```
 B -<username>
 ```
+
+To block someone from a linked site, include the site name, for example
+`B bob@south`.
 
 Blocking is per-session-and-database — it persists across logins.
 

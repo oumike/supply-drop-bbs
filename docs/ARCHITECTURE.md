@@ -179,6 +179,9 @@ supply-drop-bbs/
 │   ├── bbs-web/            ← Web admin UI plugin. Opt-in via the
 │   │                         admin-web cargo feature. Embeds the
 │   │                         compiled Vue frontend via rust-embed.
+│   ├── bbs-federation/     ← BBS-to-BBS sync of public rooms over
+│   │                         HTTP (ADR-0014). Off unless enabled
+│   │                         in [plugins.federation].
 │   └── meshcore-companion/ ← Pure-Rust client for the
 │                             companion-frame TCP protocol that
 │                             openhop_core's CompanionFrameServer
@@ -196,6 +199,7 @@ supply-drop-bbs/
 | `bbs-cli`          | Internal             | Integration via the binary            |
 | `bbs-mesh`         | Internal             | Integration with companion stub       |
 | `bbs-web`          | Internal             | Integration + browser smoke test      |
+| `bbs-federation`   | Internal             | Two hosts syncing over real HTTP      |
 | `meshcore-companion` | Stable contract    | Property + fuzz against captured frames |
 
 "Stable contract" means semver-meaningful: breaking changes require
@@ -475,18 +479,23 @@ Cargo features in the binary's `Cargo.toml`:
 
 ```toml
 [features]
-default               = ["transport-cli", "transport-mesh", "transport-meshtastic", "admin-web", "transport-process"]
+default               = ["transport-cli", "transport-mesh", "transport-meshtastic", "admin-web", "transport-process", "federation"]
 transport-cli         = ["dep:bbs-cli"]
 transport-mesh        = ["dep:bbs-mesh", "dep:meshcore-companion"]
 transport-meshtastic  = ["dep:bbs-meshtastic"]
 admin-web             = ["dep:bbs-web"]
 transport-process     = ["dep:bbs-process-transport"]
+federation            = ["dep:bbs-federation"]
 ```
+
+`federation` is compiled in by default but stays off at runtime unless
+`[plugins.federation] enabled = true` (see
+[ADR-0014](adr/0014-bbs-federation-over-ip.md)).
 
 CI builds two artefacts per architecture:
 
-- `supply-drop-bbs`           - default features (both mesh transports, the process-transport plugin, and admin-web all included)
-- `supply-drop-bbs-headless`  - `transport-cli, transport-mesh` only - no Meshtastic, no admin-web, no process-transport; smaller binary for resource-constrained nodes
+- `supply-drop-bbs`           - default features (both mesh transports, the process-transport plugin, admin-web and federation all included)
+- `supply-drop-bbs-headless`  - `transport-cli, transport-mesh` only - no Meshtastic, no admin-web, no process-transport, no federation; smaller binary for resource-constrained nodes
 
 A future ADR may revisit this if we want runtime-loaded WASM
 plugins. Not v1.
@@ -864,7 +873,11 @@ when it becomes real.
   CompanionFrameServer with a Rust binary that talks to the SX1262
   directly. Eliminates the Python supply chain entirely.
 - **MFA on sysop login.** TOTP or hardware key.
-- **Federation.** Cross-BBS message exchange. Big design space.
+- **Federation over radio, and mail between sites.** Stage 1, syncing
+  selected public rooms over IP, is done
+  ([ADR-0014](adr/0014-bbs-federation-over-ip.md)). Syncing over MeshCore
+  direct messages when IP is down, and private mail to `alice@north`, are
+  stages 2 and 3, each with its own design.
 - **TLS termination in process.** Optional `rustls` integration.
 - **Log streaming.** A proper log subscription endpoint for the
   web admin's "live tail" feature, separate from `/metrics`.
@@ -893,6 +906,7 @@ Decisions with their own dedicated record:
 | 0011 | Transport-protocol agnostic core                | Accepted |
 | 0012 | Persistence layer design                        | Accepted |
 | 0013 | Native serial transport for USB companion devices | Accepted |
+| 0014 | BBS-to-BBS sync of public rooms over IP | Accepted |
 
 ---
 

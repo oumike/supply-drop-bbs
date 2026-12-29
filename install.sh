@@ -2,7 +2,7 @@
 # Supply Drop BBS installer
 #
 # Usage:
-#   curl -sSL https://raw.githubusercontent.com/Mesh-America/supply-drop-bbs/main/install.sh | sudo bash
+#   curl -sSL https://raw.githubusercontent.com/oumike/supply-drop-bbs/main/install.sh | sudo bash
 #
 # Or download and run directly:
 #   sudo bash install.sh
@@ -28,8 +28,12 @@ fi
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-REPO="https://github.com/Mesh-America/supply-drop-bbs.git"
-GITHUB_API="https://api.github.com/repos/Mesh-America/supply-drop-bbs"
+# GitHub repo (owner/name) to install from — source clone and release
+# downloads both come from here. Override with SUPPLY_DROP_REPO, e.g.
+#   curl -sSL .../install.sh | sudo SUPPLY_DROP_REPO=owner/supply-drop-bbs bash
+GITHUB_REPO="${SUPPLY_DROP_REPO:-oumike/supply-drop-bbs}"
+REPO="https://github.com/${GITHUB_REPO}.git"
+GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}"
 # Pinned, NOT the repo's default branch: this script itself is only ever
 # fetched from `main` (see the curl one-liner in the header comment and in
 # docs/OPERATIONS.md) — `main` tracks released code, while GitHub's default
@@ -267,6 +271,11 @@ if _src_dir_is_healthy_repo; then
     info "Updating Supply Drop BBS source..."
 
     _old_head=$(git -C "$SRC_DIR" rev-parse HEAD)
+
+    # An existing checkout may have been cloned from a different repo (e.g.
+    # moving from the Mesh-America build to this fork) — always fetch from
+    # $REPO, not whatever `origin` was cloned from.
+    git -C "$SRC_DIR" remote set-url origin "$REPO"
 
     # `checkout -B` (below) force-resets the branch ref, which is NOT
     # subject to git's working-tree merge-safety check — an operator's own

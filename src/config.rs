@@ -615,6 +615,11 @@ pub struct PluginsConfig {
     #[serde(default)]
     pub web: bbs_web::WebConfig,
 
+    /// BBS-to-BBS sync of public rooms (`[plugins.federation]`).
+    #[cfg(feature = "federation")]
+    #[serde(default)]
+    pub federation: bbs_federation::FederationConfig,
+
     /// Externally-spawned transport plugins (`[[plugins.process]]` blocks).
     #[cfg(feature = "transport-process")]
     #[serde(default)]

@@ -11,6 +11,7 @@
 //!   so the host can record delivery state.
 
 use crate::identity::{SessionId, Username};
+use crate::site::Author;
 use serde::{Deserialize, Serialize};
 
 /// A state-change event the host emits. Plugins subscribe to the
@@ -57,8 +58,10 @@ pub enum DomainEvent {
     /// Placeholder shape until the message domain types land in
     /// `bbs-core`. The fields here will become typed identifiers.
     MessagePosted {
-        /// Username of the poster.
-        sender: Username,
+        /// Who wrote it. For a post received from a federated site this is
+        /// a remote author, never a local user, so listeners must not treat
+        /// `sender.username()` alone as a local account.
+        sender: Author,
         /// Recipient: either a room name (public post) or
         /// `Some(username)` (DM).
         recipient: MessageRecipient,

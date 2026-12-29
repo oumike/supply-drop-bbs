@@ -350,3 +350,22 @@
 # process must have write permission to this file; if it does not,
 # the Settings page shows instructions to fix the permission.
 # config_path = "/etc/supply-drop-bbs/config.toml"
+
+# ── Federation: share public rooms with other BBS sites ──────────────
+# Off by default. Each site asks each peer for new posts every
+# poll_secs. Only list rooms both sysops agree to share; mail and
+# staff-only rooms are refused. Use plain HTTP only on a LAN or VPN.
+# See docs/CONFIG.md and docs/OPERATIONS.md (Federation).
+# [plugins.federation]
+# enabled   = true
+# site_name = "north"            # peers show your users as alice@north
+# listen    = "10.8.0.1:8090"    # default 127.0.0.1:8090
+# poll_secs = 30
+#
+# [[plugins.federation.peers]]
+# name        = "south"          # their users show as bob@south
+# url         = "http://10.8.0.2:8090"
+# # One secret per peer, at least 32 characters, chmod 600:
+# #   head -c 48 /dev/urandom | base64 > federation-south.secret
+# secret_file = "/etc/supply-drop-bbs/federation-south.secret"
+# rooms       = ["General"]

@@ -16,7 +16,9 @@
 
 use async_trait::async_trait;
 use bbs_plugin_api::testing::MockHost;
-use bbs_plugin_api::{event::MessageRecipient, DomainEvent, Host, Plugin, PluginError, Username};
+use bbs_plugin_api::{
+    event::MessageRecipient, Author, DomainEvent, Host, Plugin, PluginError, Username,
+};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -103,7 +105,7 @@ async fn echo_plugin_counts_message_events() {
     let bob = Username::new("bob").unwrap();
     for i in 0..3u64 {
         host.emit_event(DomainEvent::MessagePosted {
-            sender: alice.clone(),
+            sender: Author::local(alice.clone()),
             recipient: MessageRecipient::Direct(bob.clone()),
             message_id: i,
         })
