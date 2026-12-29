@@ -8,7 +8,7 @@ Auto-detects your architecture (`arm64`, `armhf`, or `amd64`):
 ```sh
 ARCH=$(dpkg --print-architecture)
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
+  "https://github.com/oumike/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
   -o supply-drop-bbs.deb
 sudo dpkg -i supply-drop-bbs.deb
 sudo supply-drop-bbs setup
@@ -114,7 +114,7 @@ layout, and registers the systemd unit — no cloning required.
 ```sh
 ARCH=$(dpkg --print-architecture)   # arm64, armhf, or amd64
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
+  "https://github.com/oumike/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
   -o supply-drop-bbs.deb
 sudo dpkg -i supply-drop-bbs.deb
 sudo supply-drop-bbs setup
@@ -122,7 +122,7 @@ sudo systemctl start supply-drop-bbs
 ```
 
 Or download manually from the
-[latest release](https://github.com/Mesh-America/supply-drop-bbs/releases/latest)
+[latest release](https://github.com/oumike/supply-drop-bbs/releases/latest)
 if you prefer to inspect the file first:
 
 | Hardware | File |
@@ -175,10 +175,10 @@ esac
 
 # Download binary and checksum file
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/download/${TAG}/supply-drop-bbs-${TAG}-${TARGET}" \
+  "https://github.com/oumike/supply-drop-bbs/releases/download/${TAG}/supply-drop-bbs-${TAG}-${TARGET}" \
   -o supply-drop-bbs
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/download/${TAG}/SHA256SUMS" \
+  "https://github.com/oumike/supply-drop-bbs/releases/download/${TAG}/SHA256SUMS" \
   -o SHA256SUMS
 
 # Verify before installing
@@ -195,7 +195,7 @@ sudo chmod 700 /var/lib/supply-drop-bbs
 # If you create config.toml manually, fix ownership so the web admin can save changes:
 sudo chown supply-drop:supply-drop /etc/supply-drop-bbs /etc/supply-drop-bbs/config.toml
 sudo curl -fsSL \
-  "https://raw.githubusercontent.com/Mesh-America/supply-drop-bbs/${TAG}/supply-drop-bbs.service" \
+  "https://raw.githubusercontent.com/oumike/supply-drop-bbs/${TAG}/supply-drop-bbs.service" \
   -o /lib/systemd/system/supply-drop-bbs.service
 sudo systemctl daemon-reload
 sudo systemctl enable supply-drop-bbs
@@ -213,7 +213,7 @@ The `install.sh` script handles the full stack including Pi HAT configuration
 (`openhop_core`, SPI, `pymc-companion.service`). Download and read it before running:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Mesh-America/supply-drop-bbs/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/oumike/supply-drop-bbs/main/install.sh \
   -o install.sh
 less install.sh    # review before running
 sudo bash install.sh
@@ -350,7 +350,7 @@ Required: Rust 1.96 (the version pinned in `rust-toolchain.toml`; rustup install
 because the default build compiles the web admin UI.
 
 ```sh
-git clone https://github.com/Mesh-America/supply-drop-bbs
+git clone https://github.com/oumike/supply-drop-bbs
 cd supply-drop-bbs
 cargo build --release
 sudo install -m 0755 target/release/supply-drop-bbs /usr/local/bin/
@@ -491,7 +491,7 @@ automatically if `pymc-companion` restarts.
 ```sh
 ARCH=$(dpkg --print-architecture)
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
+  "https://github.com/oumike/supply-drop-bbs/releases/latest/download/supply-drop-bbs_${ARCH}.deb" \
   -o supply-drop-bbs.deb
 sudo dpkg -i supply-drop-bbs.deb
 ```
@@ -510,14 +510,14 @@ case "$ARCH" in
   x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
 esac
 
-TAG=$(curl -sSf https://api.github.com/repos/Mesh-America/supply-drop-bbs/releases/latest \
+TAG=$(curl -sSf https://api.github.com/repos/oumike/supply-drop-bbs/releases/latest \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")
 
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/download/${TAG}/supply-drop-bbs-${TAG}-${TARGET}" \
+  "https://github.com/oumike/supply-drop-bbs/releases/download/${TAG}/supply-drop-bbs-${TAG}-${TARGET}" \
   -o /tmp/supply-drop-bbs-new
 curl -fsSL \
-  "https://github.com/Mesh-America/supply-drop-bbs/releases/download/${TAG}/SHA256SUMS" \
+  "https://github.com/oumike/supply-drop-bbs/releases/download/${TAG}/SHA256SUMS" \
   | grep "${TARGET}" | sha256sum -c
 
 sudo systemctl stop supply-drop-bbs
@@ -531,7 +531,7 @@ supply-drop-bbs --version
 If you originally installed via the setup script and want it to handle everything (including updating `pymc-companion` for Pi HAT users):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Mesh-America/supply-drop-bbs/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/oumike/supply-drop-bbs/main/install.sh \
   -o install.sh
 less install.sh    # review before running
 sudo bash install.sh
@@ -553,6 +553,19 @@ sudo cargo build --release
 sudo install -m 0755 target/release/supply-drop-bbs /usr/local/bin/
 sudo systemctl start supply-drop-bbs
 ```
+
+### Moving from the Mesh-America build
+
+This fork installs over the upstream Mesh-America package in place: same
+package name, paths, config and data. Any of the update methods above works.
+The script update also re-points an existing `/opt/supply-drop-bbs` checkout
+at this fork. For a manual source build, do that yourself first:
+`sudo git -C /opt/supply-drop-bbs remote set-url origin https://github.com/oumike/supply-drop-bbs.git`.
+
+The move is one-way. On first start the fork applies its own database
+migration (`0017_federation`), and the upstream binary then refuses to start
+on that database. Take a backup before switching (`supply-drop-bbs backup`);
+to go back, reinstall the upstream build and restore that backup.
 
 ## Backups
 

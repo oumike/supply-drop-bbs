@@ -27,7 +27,7 @@ bridge, Matrix, or any other channel by writing a new transport crate.
 Clone the repository and build:
 
 ```sh
-git clone https://github.com/Mesh-America/supply-drop-bbs
+git clone https://github.com/oumike/supply-drop-bbs
 cd supply-drop-bbs
 cargo build                          # debug build — fast iteration
 cargo test -p bbs-hello-transport   # run the reference transport tests
@@ -1396,7 +1396,7 @@ this workspace) reference the crate directly:
 
 ```toml
 [dependencies]
-bbs-plugin-api = { git = "https://github.com/Mesh-America/supply-drop-bbs", version = "0.12" }
+bbs-plugin-api = { git = "https://github.com/oumike/supply-drop-bbs", version = "0.12" }
 ```
 
 Use the `"0.12"` range rather than pinning to an exact patch version.
