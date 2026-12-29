@@ -19,12 +19,15 @@ mod message_store;
 mod node_credential_store;
 mod pragmas;
 mod room_store;
+mod sync_store;
 mod user_store;
 
 pub use error::{DbOpenError, StoreError};
 pub(crate) use message_store::MessageDeleteAudit;
 pub use message_store::{MessagePage, MessageStore};
 pub use room_store::RoomStore;
+pub(crate) use sync_store::{rotate_epoch_in, ImportPost};
+pub use sync_store::{PeerState, PinError, SiteMeta, TrustError};
 pub use user_store::UserStore;
 
 use pragmas::apply_pragmas;

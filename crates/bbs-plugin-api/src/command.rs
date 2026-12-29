@@ -25,6 +25,7 @@
 
 use crate::identity::Username;
 use crate::permissions::PermissionLevel;
+use crate::site::UserAddress;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
@@ -377,8 +378,9 @@ pub enum Command {
     /// `None` → toggle.  Prefix the username with `+` to force-block or `-`
     /// to force-unblock from the mesh transport.
     BlockUser {
-        /// The username to block or unblock.
-        target: Username,
+        /// The user to block or unblock: `alice`, or `alice@north` for a
+        /// user of a federated site.
+        target: UserAddress,
         /// Explicit direction, or `None` for toggle.
         force: Option<bool>,
     },
@@ -692,7 +694,7 @@ impl Command {
                 } else {
                     (None, raw_arg)
                 };
-                match Username::new(name) {
+                match name.parse::<UserAddress>() {
                     Ok(target) => Command::BlockUser { target, force },
                     Err(_) => Command::Unknown {
                         raw: text.to_owned(),

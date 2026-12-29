@@ -106,7 +106,10 @@ impl Database {
     pub(crate) async fn admin_reports(&self) -> Result<AdminReports, StoreError> {
         // Top 10 senders by message count.
         let top_sender_rows = sqlx::query(
-            "SELECT sender, COUNT(*) AS cnt FROM messages GROUP BY sender ORDER BY cnt DESC LIMIT 10",
+            "SELECT CASE WHEN m.origin_site_id IS NULL THEN m.sender \
+             ELSE m.sender || '@' || COALESCE(sp.name, '?') END AS sender, COUNT(*) AS cnt \
+             FROM messages m LEFT JOIN sync_peers sp ON sp.site_id = m.origin_site_id \
+             GROUP BY m.sender, m.origin_site_id ORDER BY cnt DESC LIMIT 10",
         )
         .fetch_all(&self.read_pool)
         .await?;
@@ -293,13 +296,24 @@ impl Database {
         // Build the WHERE clauses dynamically.  We always have the room_messages
         // join which already excludes DMs.  Additional filters are opt-in.
         let mut sql = String::from(
-            "SELECT m.id, m.sender, m.recipient, m.content, m.timestamp \
+            "SELECT m.id, m.recipient, m.content, m.timestamp, \
+             CASE WHEN m.origin_site_id IS NULL THEN m.sender \
+             ELSE m.sender || '@' || COALESCE(sp.name, '?') END AS sender \
              FROM messages m \
              INNER JOIN room_messages rm ON rm.message_id = m.id \
+             LEFT JOIN sync_peers sp ON sp.site_id = m.origin_site_id \
              WHERE 1=1",
         );
-        if sender.is_some() {
-            sql.push_str(" AND m.sender = ?");
+        // `alice` finds the local alice; `alice@north` finds posts from the
+        // alice of peer `north`.
+        let sender = sender.map(|s| match s.split_once('@') {
+            Some((user, site)) => (user, Some(site)),
+            None => (s, None),
+        });
+        match sender {
+            Some((_, None)) => sql.push_str(" AND m.sender = ? AND m.origin_site_id IS NULL"),
+            Some((_, Some(_))) => sql.push_str(" AND m.sender = ? AND sp.name = ?"),
+            None => {}
         }
         if query.is_some() {
             sql.push_str(" AND m.content LIKE ? ESCAPE '\\'");
@@ -307,8 +321,11 @@ impl Database {
         sql.push_str(" ORDER BY m.id DESC LIMIT ?");
 
         let mut q = sqlx::query(&sql);
-        if let Some(s) = sender {
-            q = q.bind(s);
+        if let Some((user, site)) = sender {
+            q = q.bind(user);
+            if let Some(site) = site {
+                q = q.bind(site);
+            }
         }
         if let Some(text) = query {
             // Escape LIKE metacharacters so user input is treated as a literal.

@@ -16,7 +16,7 @@
 
 use crate::ids::MessageId;
 use crate::timestamp::Timestamp;
-use bbs_plugin_api::Username;
+use bbs_plugin_api::{Author, Username};
 use serde::{Deserialize, Serialize};
 
 /// A posted message.
@@ -25,8 +25,10 @@ pub struct Message {
     /// Stable internal identifier.
     pub id: MessageId,
     /// Author. Always set; even system-generated messages have a
-    /// reserved sender name (e.g., the BBS's own username).
-    pub sender: Username,
+    /// reserved sender name (e.g., the BBS's own username). A post received
+    /// from a federated site has a remote author, which never compares equal
+    /// to a local user.
+    pub sender: Author,
     /// `Some(user)` for a DM; `None` for a public room post.
     pub recipient: Option<Username>,
     /// The message body. Validated per [`Message::validate_content`].
@@ -97,7 +99,7 @@ mod tests {
     fn sample_message() -> Message {
         Message {
             id: MessageId::new(1),
-            sender: Username::new("alice").unwrap(),
+            sender: Author::local(Username::new("alice").unwrap()),
             recipient: None,
             content: "hello, mesh".to_owned(),
             timestamp: Timestamp::now(),
